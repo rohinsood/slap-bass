@@ -1,44 +1,51 @@
 import sounddevice as sd
-import librosa
 import numpy as np
 import joblib
+import librosa
 
-# Load the trained model
-rf_model = joblib.load("random_forest_slap_classifier.pkl")
+# Load model
+model = joblib.load("random_forest_slap_classifier.pkl")
 
-# Audio settings
-SAMPLE_RATE = 44100  # Standard audio sample rate
-FRAME_SIZE = 2048  # Window size for feature extraction
-HOP_SIZE = 512  # Hop length for overlapping windows
+SAMPLE_RATE = 44100
+FRAME_SIZE = 2205  # Updated from 2048
+HOP_LENGTH = 512   # Can be kept the same or adjusted if needed
 
-def extract_mfcc(audio_segment, sr):
-    """Extract MFCCs from an audio segment."""
-    mfcc = librosa.feature.mfcc(y=audio_segment, sr=sr, n_mfcc=13)
-    return np.mean(mfcc, axis=1)  # Take mean across time
-
-def predict_slapping(audio_segment):
-    """Predict whether the segment contains a slap or pop."""
-    mfcc_features = extract_mfcc(audio_segment, SAMPLE_RATE)
-    mfcc_features = mfcc_features.reshape(1, -1)  # Reshape for prediction
-    predicted_label = rf_model.predict(mfcc_features)[0]
-    return predicted_label
+def extract_features(audio):
+    mfcc = librosa.feature.mfcc(y=audio, sr=SAMPLE_RATE, n_mfcc=13)
+    return np.mean(mfcc.T, axis=0).reshape(1, -1)
 
 def callback(indata, frames, time, status):
-    """Callback function that runs every audio buffer."""
-    if status:
-        print(status)
-    
-    # Convert audio to mono if it's stereo
-    audio_segment = indata[:, 0] if indata.ndim > 1 else indata
+    audio = indata[:, 0]
 
-    # Predict slap technique
-    technique = predict_slapping(audio_segment)
-    
-    # Print detected technique
-    print(f"🎸 Detected Slap Technique: {technique}")
+    # Use librosa's YIN pitch detection to estimate pitch presence
+    try:
+        pitch = librosa.yin(audio, fmin=41, fmax=500, sr=SAMPLE_RATE, frame_length=FRAME_SIZE)
+        pitch_confidence = np.mean(pitch[pitch > 0])  # basic heuristic
+    except:
+        pitch_confidence = 0
 
-# Start streaming audio from the microphone
+    # Use RMS energy to check if it's above a threshold (i.e. not silence)
+    rms = np.sqrt(np.mean(audio**2))
+
+    if rms > 0.01:  # tune this based on your interface
+        try:
+            features = extract_features(audio)
+            prediction = model.predict(features)[0]
+            print(f"🎸 Detected Slap Technique: {prediction}")
+        except:
+            pass  # skip errors quietly
+
+# Set your input device (double check correct one!)
+device_index = 1
+
 print("🎧 Listening for slap bass... (Press Ctrl+C to stop)")
-with sd.InputStream(callback=callback, channels=1, samplerate=SAMPLE_RATE, blocksize=FRAME_SIZE):
-    while True:
-        pass  # Keep running
+try:
+    with sd.InputStream(device=device_index,
+                        callback=callback,
+                        channels=1,
+                        samplerate=SAMPLE_RATE,
+                        blocksize=FRAME_SIZE):
+        while True:
+            sd.sleep(1000)
+except KeyboardInterrupt:
+    print("👋 Stopped.")
