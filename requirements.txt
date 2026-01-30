@@ -8,3 +8,4 @@ tensorflow
 torch 
 torchaudio
 imbalanced-learn
+music21
